@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>知识库检索助手 (带历史记录和检索内容)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* --- 样式与之前版本一致，此处省略以保持简洁 --- */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            display: flex;
+            height: 100vh;
+            overflow: hidden; /* 防止body滚动 */
+        }
+        /* 左侧配置面板 */
+        .config-panel {
+            width: 25%; /* 可根据需要调整 */
+            min-width: 300px;
+            background-color: #ffffff;
+            padding: 1.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            border-right: 1px solid #e5e7eb;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto; /* 如果内容过多则允许滚动 */
+        }
+        /* 中间聊天面板 */
+        .chat-panel {
+            flex: 1; /* 占据剩余空间 */
+            display: flex;
+            flex-direction: column;
+            background-color: #f9fafb; /* 稍浅的背景 */
+        }
+        /* 右侧RAG内容面板 */
+        .rag-panel {
+            width: 25%; /* 可根据需要调整 */
+            min-width: 300px;
+            background-color: #ffffff;
+            padding: 1.5rem;
+            border-left: 1px solid #e5e7eb;
+            box-shadow: -4px 0 6px -1px rgba(0, 0, 0, 0.05), -2px 0 4px -1px rgba(0, 0, 0, 0.03);
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto; /* 允许滚动 */
+        }
+        .rag-item {
+            border: 1px solid #e5e7eb;
+            border-radius: 0.375rem; /* rounded-md */
+            padding: 0.75rem; /* p-3 */
+            margin-bottom: 0.75rem; /* mb-3 */
+            background-color: #f9fafb;
+        }
+        .rag-score {
+            font-size: 0.75rem; /* text-xs */
+            color: #6b7280; /* text-gray-500 */
+            margin-top: 0.25rem; /* mt-1 */
+        }
+
+        /* 聊天气泡和头像样式 (保持不变) */
+        .chat-bubble-user { background-color: #3b82f6; color: white; }
+        .chat-bubble-ai { background-color: #ffffff; color: #1f2937; border: 1px solid #e5e7eb; }
+        .chat-bubble { padding: 10px 15px; border-radius: 15px; margin-bottom: 10px; max-width: 85%; word-wrap: break-word; } /* 稍微增大max-width */
+        .avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0; } /* 缩小头像 */
+        /* 聊天消息容器 */
+        .message-wrapper { display: flex; align-items: flex-start; gap: 0.75rem; margin-bottom: 0.75rem; } /* 使用gap替代space-x */
+        .message-wrapper.user { justify-content: flex-end; }
+        .message-wrapper.ai { justify-content: flex-start; }
+
+        /* 滚动条美化 (可选) */
+        #chat-output::-webkit-scrollbar, .rag-panel::-webkit-scrollbar, .config-panel::-webkit-scrollbar { width: 6px; }
+        #chat-output::-webkit-scrollbar-track, .rag-panel::-webkit-scrollbar-track, .config-panel::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 10px; }
+        #chat-output::-webkit-scrollbar-thumb, .rag-panel::-webkit-scrollbar-thumb, .config-panel::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        #chat-output::-webkit-scrollbar-thumb:hover, .rag-panel::-webkit-scrollbar-thumb:hover, .config-panel::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        /* 输入框焦点样式 */
+        input[type="text"]:focus, textarea:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3); }
+        /* 按钮过渡效果 */
+        button { transition: background-color 0.2s ease-in-out; }
+        /* 加载动画样式 */
+        .loader { border: 3px solid #f3f3f3; border-top: 3px solid #3b82f6; border-radius: 50%; width: 18px; height: 18px; animation: spin 1s linear infinite; display: inline-block; margin-left: 8px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <div class="config-panel">
+        <div>
+            <h2 class="text-xl font-semibold text-gray-800 mb-4">配置您的助手</h2>
+            <div class="space-y-4">
+                <div>
+                    <label for="knowledge-base-path" class="block text-sm font-medium text-gray-700 mb-1">知识库本地文件路径</label>
+                    <input type="text" id="knowledge-base-path" name="knowledge-base-path"
+                           placeholder="输入您本地知识库文件的绝对路径"
+                           title="例如: /Users/yourname/Documents/kb.txt 或 C:\Users\yourname\Documents\kb.txt"
+                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
+                </div>
+                <div>
+                    <label for="llm-api-key" class="block text-sm font-medium text-gray-700 mb-1">LLM API 密钥</label>
+                    <input type="text" id="llm-api-key" name="llm-api-key" placeholder="输入用于生成回答的API密钥 (sk-...)"
+                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
+                </div>
+                <button id="load-kb-button"
+                        class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-md shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed">
+                    加载知识库
+                    <div id="load-kb-loader" class="loader" style="display: none;"></div>
+                </button>
+                <button id="clear-history-button"
+                        class="w-full bg-red-500 hover:bg-red-600 text-white font-semibold py-2 px-4 rounded-md shadow-md focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-opacity-50 flex items-center justify-center mt-2">
+                    清除聊天记录
+                </button>
+            </div>
+        </div>
+        <div id="status-area" class="mt-6 p-3 bg-gray-50 rounded-md border border-gray-200 text-sm text-gray-600">
+            状态：等待配置...
+        </div>
+        <div class="mt-auto pt-4 border-t border-gray-200">
+            <p class="text-xs text-gray-500 text-center">
+                RAG 助手 v1.3
+            </p>
+        </div>
+    </div>
+
+    <div class="chat-panel">
+        <div id="chat-output" class="flex-1 p-4 md:p-6 overflow-y-auto">
+            </div>
+        <div class="bg-white p-4 border-t border-gray-200 shadow-inner">
+            <div class="flex items-center space-x-3">
+                <textarea id="user-question" rows="1" placeholder="在此输入您的问题..."
+                          class="flex-1 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm resize-none disabled:bg-gray-100" disabled></textarea>
+                <button id="send-button"
+                        class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-md shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+                    发送
+                    <div id="send-loader" class="loader" style="display: none;"></div>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="rag-panel">
+        <h3 class="text-lg font-semibold text-gray-700 mb-3 border-b pb-2">检索到的相关内容</h3>
+        <div id="rag-output" class="flex-1 text-sm text-gray-800">
+            <p class="text-gray-500 italic">当您提问后，这里会显示用于生成回答的相关知识库段落。</p>
+            </div>
+        <button id="clear-rag-button"
+                class="w-full bg-gray-500 hover:bg-gray-600 text-white font-semibold py-1 px-3 rounded-md shadow-md focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-opacity-50 text-xs mt-3">
+            清除检索内容
+        </button>
+    </div>
+
+    <script>
+        // 获取DOM元素
+        const chatOutput = document.getElementById('chat-output');
+        const userQuestionInput = document.getElementById('user-question');
+        const sendButton = document.getElementById('send-button');
+        const loadKbButton = document.getElementById('load-kb-button');
+        const knowledgeBasePathInput = document.getElementById('knowledge-base-path');
+        const llmApiKeyInput = document.getElementById('llm-api-key');
+        const loadKbLoader = document.getElementById('load-kb-loader');
+        const sendLoader = document.getElementById('send-loader');
+        const statusArea = document.getElementById('status-area');
+        const ragOutput = document.getElementById('rag-output'); // RAG内容显示区
+        const clearHistoryButton = document.getElementById('clear-history-button');
+        const clearRagButton = document.getElementById('clear-rag-button');
+
+        // 头像占位符
+        const userAvatarPlaceholder = "https://placehold.co/40x40/3B82F6/FFFFFF?text=U";
+        const aiAvatarPlaceholder = "https://placehold.co/40x40/7E3AF2/FFFFFF?text=AI";
+        const fallbackAvatar = "https://placehold.co/40x40/cccccc/000000?text=X";
+
+        // 后端服务地址
+        const BACKEND_URL = 'http://localhost:5000'; // 确保端口与app.py一致
+
+        let isKbLoaded = false;
+        let chatHistory = []; // 用于存储对话记录
+
+        // --- 初始化 ---
+        window.onload = () => {
+            loadChatHistory(); // 页面加载时加载历史记录
+        };
+
+        // --- 事件监听器 ---
+
+        // 加载知识库按钮
+        loadKbButton.addEventListener('click', async () => {
+            const kbPath = knowledgeBasePathInput.value.trim();
+            if (!kbPath) {
+                updateStatus("错误：请输入知识库本地文件路径。", true);
+                addMessageToChat("错误：请输入知识库本地文件路径。", "ai", true, false, true);
+                return;
+            }
+
+            loadKbButton.disabled = true;
+            loadKbLoader.style.display = 'inline-block';
+            updateStatus("正在加载知识库...");
+            addMessageToChat(`正在发送加载知识库请求 (路径: ${kbPath.substring(0, 40)}...)`, "ai", false, false, true);
+
+            try {
+                const response = await fetch(`${BACKEND_URL}/load_knowledge`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ knowledge_file_path: kbPath }),
+                });
+                const result = await response.json();
+
+                if (response.ok && result.status === "success") {
+                    updateStatus("知识库加载成功！");
+                    addMessageToChat(result.message || "知识库加载成功！现在您可以提问了。", "ai", false, false, true);
+                    isKbLoaded = true;
+                    userQuestionInput.disabled = false;
+                    sendButton.disabled = false;
+                } else {
+                    const errorMessage = result.message || `知识库加载失败 (HTTP ${response.status})。`;
+                    updateStatus(`错误: ${errorMessage}`, true);
+                    addMessageToChat(`错误: ${errorMessage}`, "ai", true, false, true);
+                    isKbLoaded = false;
+                    userQuestionInput.disabled = true;
+                    sendButton.disabled = true;
+                }
+            } catch (error) {
+                console.error("加载知识库时发生错误:", error);
+                const networkErrorMsg = "加载知识库时连接后端失败。请确保后端服务正在运行。";
+                updateStatus(`错误: ${networkErrorMsg}`, true);
+                addMessageToChat(`错误: ${networkErrorMsg}`, "ai", true, false, true);
+                isKbLoaded = false;
+                userQuestionInput.disabled = true;
+                sendButton.disabled = true;
+            } finally {
+                loadKbButton.disabled = false;
+                loadKbLoader.style.display = 'none';
+            }
+        });
+
+        // 发送按钮
+        sendButton.addEventListener('click', sendMessage);
+
+        // 输入框回车
+        userQuestionInput.addEventListener('keypress', (event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                sendMessage();
+            }
+        });
+
+        // 清除聊天记录按钮
+        clearHistoryButton.addEventListener('click', () => {
+            if (confirm('确定要清除所有聊天记录吗？此操作无法撤销。')) {
+                chatHistory = [];
+                saveChatHistory();
+                chatOutput.innerHTML = '';
+                addMessageToChat("聊天记录已清除。", "ai", false, false, true);
+                updateStatus(isKbLoaded ? "知识库已加载，等待提问..." : "等待配置...");
+                clearRagOutput(); // 同时清除RAG显示区
+            }
+        });
+
+        // 清除RAG内容按钮
+        clearRagButton.addEventListener('click', clearRagOutput);
+
+
+        // --- 核心功能函数 ---
+
+        // 发送消息处理
+        async function sendMessage() {
+            const question = userQuestionInput.value.trim();
+            const llmApiKey = llmApiKeyInput.value.trim();
+
+            if (question === "") return;
+            if (!isKbLoaded) {
+                 addMessageToChat("请先成功加载知识库后再提问。", "ai", true, false, true);
+                 return;
+            }
+            if (!llmApiKey) {
+                 addMessageToChat("错误：请输入您的 LLM API 密钥才能生成回答。", "ai", true);
+                 updateStatus("错误：缺少 LLM API 密钥。", true);
+                 return;
+            }
+
+            addMessageToChat(question, "user");
+            userQuestionInput.value = "";
+            userQuestionInput.style.height = 'auto';
+
+            sendButton.disabled = true;
+            sendLoader.style.display = 'inline-block';
+            updateStatus("正在思考...");
+            let thinkingMessageDiv = addMessageToChat("思考中...", "ai", false, true);
+
+            clearRagOutput(); // 清除上一次的RAG结果
+
+            try {
+                const response = await fetch(`${BACKEND_URL}/ask`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ question: question, llm_api_key: llmApiKey }),
+                });
+
+                if (thinkingMessageDiv) thinkingMessageDiv.remove();
+
+                const result = await response.json(); // **获取包含 answer 和 retrieved_docs 的完整结果**
+
+                if (response.ok) {
+                    addMessageToChat(result.answer || "未能获取回答。", "ai");
+                    updateStatus("等待提问...");
+                    // 【关键】检查并显示RAG检索到的内容
+                    if (result.retrieved_docs && Array.isArray(result.retrieved_docs)) {
+                        displayRetrievedContent(result.retrieved_docs);
+                    } else {
+                        // 如果后端没有返回retrieved_docs或格式不对，也给个提示
+                        ragOutput.innerHTML = '<p class="text-gray-500 italic">本次回答未返回或未找到特定的知识库检索内容。</p>';
+                        console.warn("Backend response did not contain a valid 'retrieved_docs' array:", result);
+                    }
+                } else {
+                    const errorMessage = result.answer || `请求回答失败 (HTTP ${response.status})。`;
+                    addMessageToChat(`错误: ${errorMessage}`, "ai", true);
+                    updateStatus(`错误: ${errorMessage}`, true);
+                    // 出错时也清空RAG区
+                    ragOutput.innerHTML = '<p class="text-gray-500 italic">处理请求时发生错误，无检索内容。</p>';
+                }
+
+            } catch (error) {
+                console.error("发送消息时发生错误:", error);
+                if (thinkingMessageDiv) thinkingMessageDiv.remove();
+                const networkErrorMsg = "与后端服务通信失败。请检查服务是否运行。";
+                addMessageToChat(`错误: ${networkErrorMsg}`, "ai", true);
+                updateStatus(`错误: ${networkErrorMsg}`, true);
+                ragOutput.innerHTML = '<p class="text-gray-500 italic">无法连接后端，无检索内容。</p>';
+            } finally {
+                sendButton.disabled = false;
+                sendLoader.style.display = 'none';
+                if (isKbLoaded) userQuestionInput.disabled = false;
+            }
+        }
+
+        // --- 辅助函数 ---
+
+        // 添加消息到聊天窗口并保存历史记录
+        function addMessageToChat(message, sender, isError = false, isThinking = false, isSystem = false) {
+            const messageWrapper = document.createElement('div');
+            messageWrapper.classList.add('message-wrapper', sender);
+
+            const avatarImg = document.createElement('img');
+            avatarImg.classList.add('avatar', 'mt-1');
+            avatarImg.onerror = function() { this.src = fallbackAvatar; };
+
+            const bubbleDiv = document.createElement('div');
+            bubbleDiv.classList.add('chat-bubble');
+            bubbleDiv.textContent = message;
+
+            if (sender === "user") {
+                avatarImg.src = userAvatarPlaceholder;
+                avatarImg.alt = "用户头像";
+                bubbleDiv.classList.add('chat-bubble-user', 'self-end');
+                messageWrapper.appendChild(bubbleDiv);
+                messageWrapper.appendChild(avatarImg);
+            } else {
+                avatarImg.src = aiAvatarPlaceholder;
+                avatarImg.alt = "AI头像";
+                bubbleDiv.classList.add('chat-bubble-ai', 'self-start');
+                if (isError) {
+                    bubbleDiv.style.borderColor = "#f87171";
+                    bubbleDiv.style.color = "#ef4444";
+                }
+                if (isThinking) {
+                    bubbleDiv.style.fontStyle = "italic";
+                    bubbleDiv.style.color = "#6b7280";
+                }
+                 if (isSystem) {
+                    bubbleDiv.style.fontStyle = "italic";
+                    bubbleDiv.style.color = "#6b7280";
+                    bubbleDiv.style.backgroundColor = "#f9fafb";
+                    bubbleDiv.style.border = "1px dashed #d1d5db";
+                 }
+                messageWrapper.appendChild(avatarImg);
+                messageWrapper.appendChild(bubbleDiv);
+            }
+
+            chatOutput.appendChild(messageWrapper);
+            // 只有在不是思考提示时才滚动到底部，避免思考提示滚动太快
+            if (!isThinking) {
+                chatOutput.scrollTop = chatOutput.scrollHeight;
+            }
+
+
+            // 保存消息到历史记录 (不保存"思考中"和系统提示)
+            if (!isThinking && !isSystem) {
+                chatHistory.push({ sender, message, isError });
+                saveChatHistory();
+            }
+
+            return messageWrapper;
+        }
+
+        // 更新状态区域显示
+        function updateStatus(message, isError = false) {
+            statusArea.textContent = `状态：${message}`;
+            statusArea.className = 'mt-6 p-3 rounded-md border text-sm'; // 重置样式
+            if (isError) {
+                statusArea.classList.add('bg-red-50', 'border-red-200', 'text-red-700');
+            } else {
+                statusArea.classList.add('bg-gray-50', 'border-gray-200', 'text-gray-600');
+            }
+        }
+
+        // 加载聊天记录
+        function loadChatHistory() {
+            const savedHistory = localStorage.getItem('ragChatHistory');
+            if (savedHistory) {
+                try {
+                    chatHistory = JSON.parse(savedHistory);
+                    chatOutput.innerHTML = ''; // 清空现有内容
+                    chatHistory.forEach(msg => {
+                        renderMessage(msg.message, msg.sender, msg.isError);
+                    });
+                    if (chatHistory.length > 0) {
+                         addMessageToChat("历史聊天记录已加载。", "ai", false, false, true);
+                    } else {
+                         addInitialWelcomeMessage(); // 如果历史记录为空数组
+                    }
+                } catch (e) {
+                    console.error("解析聊天记录失败:", e);
+                    localStorage.removeItem('ragChatHistory');
+                    chatHistory = [];
+                     addInitialWelcomeMessage();
+                }
+            } else {
+                 addInitialWelcomeMessage();
+            }
+             // 确保加载历史后滚动到底部
+             chatOutput.scrollTop = chatOutput.scrollHeight;
+        }
+
+        // 仅渲染消息到UI，不保存 (用于加载历史记录)
+        function renderMessage(message, sender, isError = false) {
+             const messageWrapper = document.createElement('div');
+            messageWrapper.classList.add('message-wrapper', sender);
+
+            const avatarImg = document.createElement('img');
+            avatarImg.classList.add('avatar', 'mt-1');
+            avatarImg.onerror = function() { this.src = fallbackAvatar; };
+
+            const bubbleDiv = document.createElement('div');
+            bubbleDiv.classList.add('chat-bubble');
+            bubbleDiv.textContent = message;
+
+            if (sender === "user") {
+                avatarImg.src = userAvatarPlaceholder;
+                avatarImg.alt = "用户头像";
+                bubbleDiv.classList.add('chat-bubble-user', 'self-end');
+                messageWrapper.appendChild(bubbleDiv);
+                messageWrapper.appendChild(avatarImg);
+            } else {
+                avatarImg.src = aiAvatarPlaceholder;
+                avatarImg.alt = "AI头像";
+                bubbleDiv.classList.add('chat-bubble-ai', 'self-start');
+                if (isError) {
+                    bubbleDiv.style.borderColor = "#f87171";
+                    bubbleDiv.style.color = "#ef4444";
+                }
+                messageWrapper.appendChild(avatarImg);
+                messageWrapper.appendChild(bubbleDiv);
+            }
+            chatOutput.appendChild(messageWrapper);
+            // 注意：这里不自动滚动，由 loadChatHistory 调用后统一滚动
+        }
+
+        // 添加初始欢迎消息（如果聊天窗口为空）
+        function addInitialWelcomeMessage() {
+             if (chatOutput.children.length === 0) {
+                 renderMessage("您好！请在左侧配置知识库路径和LLM API密钥，然后点击“加载知识库”开始使用。", "ai");
+             }
+        }
+
+        // 保存聊天记录到localStorage
+        function saveChatHistory() {
+            try {
+                // 限制历史记录长度，防止localStorage爆炸 (例如只保存最近50条)
+                const maxHistoryLength = 50;
+                if (chatHistory.length > maxHistoryLength) {
+                    chatHistory = chatHistory.slice(chatHistory.length - maxHistoryLength);
+                }
+                localStorage.setItem('ragChatHistory', JSON.stringify(chatHistory));
+            } catch (e) {
+                console.error("保存聊天记录失败:", e);
+                updateStatus("错误：无法保存聊天记录，本地存储可能已满或无权限。", true);
+            }
+        }
+
+        // 【新增】在右侧面板显示检索到的内容
+        function displayRetrievedContent(docs) {
+            ragOutput.innerHTML = ''; // 清空旧内容
+            if (!docs || docs.length === 0) {
+                ragOutput.innerHTML = '<p class="text-gray-500 italic">未检索到相关内容。</p>';
+                return;
+            }
+
+            docs.forEach((doc, index) => {
+                const itemDiv = document.createElement('div');
+                itemDiv.classList.add('rag-item'); // 使用定义的样式
+
+                const paragraphP = document.createElement('p');
+                // 添加序号，显示段落内容
+                paragraphP.textContent = `[${index + 1}] ${doc.paragraph || '段落内容缺失'}`;
+                itemDiv.appendChild(paragraphP);
+
+                // 如果后端返回了分数，则显示分数
+                if (doc.score !== undefined) {
+                    const scoreP = document.createElement('p');
+                    scoreP.classList.add('rag-score'); // 使用定义的样式
+                    scoreP.textContent = `相关度分数: ${doc.score.toFixed(4)}`; // 保留4位小数
+                    itemDiv.appendChild(scoreP);
+                }
+
+                // (可选) 显示来源文章摘要
+                if (doc.article) {
+                     const articleP = document.createElement('p');
+                     articleP.classList.add('text-xs', 'text-gray-400', 'mt-1', 'italic');
+                     articleP.textContent = `来源文章 (摘要): ${doc.article.substring(0, 80)}...`;
+                     itemDiv.appendChild(articleP);
+                }
+
+                ragOutput.appendChild(itemDiv); // 将创建的项添加到右侧面板
+            });
+        }
+
+        // 【新增】清空RAG内容显示区域
+        function clearRagOutput() {
+            ragOutput.innerHTML = '<p class="text-gray-500 italic">等待新的检索结果...</p>';
+        }
+
+        // 输入框根据内容自动调整高度 (可选)
+        userQuestionInput.addEventListener('input', () => {
+            userQuestionInput.style.height = 'auto';
+            const maxHeight = 150; // 限制最大高度
+            const scrollHeight = userQuestionInput.scrollHeight;
+            userQuestionInput.style.height = Math.min(scrollHeight, maxHeight) + 'px';
+        });
+
+    </script>
+</body>
+</html>

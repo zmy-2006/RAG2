@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>知识库检索助手 (拖拽上传)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* --- 基础样式、面板、聊天气泡、头像等样式与之前版本一致 --- */
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; display: flex; height: 100vh; overflow: hidden; }
+        .config-panel { width: 25%; min-width: 300px; background-color: #ffffff; padding: 1.5rem; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06); border-right: 1px solid #e5e7eb; display: flex; flex-direction: column; overflow-y: auto; }
+        .chat-panel { flex: 1; display: flex; flex-direction: column; background-color: #f9fafb; }
+        .rag-panel { width: 25%; min-width: 300px; background-color: #ffffff; padding: 1.5rem; border-left: 1px solid #e5e7eb; box-shadow: -4px 0 6px -1px rgba(0, 0, 0, 0.05), -2px 0 4px -1px rgba(0, 0, 0, 0.03); display: flex; flex-direction: column; overflow-y: auto; }
+        .rag-item { border: 1px solid #e5e7eb; border-radius: 0.375rem; padding: 0.75rem; margin-bottom: 0.75rem; background-color: #f9fafb; }
+        .rag-score { font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem; }
+        .chat-bubble-user { background-color: #3b82f6; color: white; }
+        .chat-bubble-ai { background-color: #ffffff; color: #1f2937; border: 1px solid #e5e7eb; }
+        .chat-bubble { padding: 10px 15px; border-radius: 15px; margin-bottom: 10px; max-width: 85%; word-wrap: break-word; }
+        .avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+        .message-wrapper { display: flex; align-items: flex-start; gap: 0.75rem; margin-bottom: 0.75rem; }
+        .message-wrapper.user { justify-content: flex-end; }
+        .message-wrapper.ai { justify-content: flex-start; }
+        #chat-output::-webkit-scrollbar, .rag-panel::-webkit-scrollbar, .config-panel::-webkit-scrollbar { width: 6px; }
+        #chat-output::-webkit-scrollbar-track, .rag-panel::-webkit-scrollbar-track, .config-panel::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 10px; }
+        #chat-output::-webkit-scrollbar-thumb, .rag-panel::-webkit-scrollbar-thumb, .config-panel::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        #chat-output::-webkit-scrollbar-thumb:hover, .rag-panel::-webkit-scrollbar-thumb:hover, .config-panel::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        input[type="text"]:focus, textarea:focus, #drop-zone:focus-within { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3); }
+        button { transition: background-color 0.2s ease-in-out; }
+        .loader { border: 3px solid #f3f3f3; border-top: 3px solid #3b82f6; border-radius: 50%; width: 18px; height: 18px; animation: spin 1s linear infinite; display: inline-block; margin-left: 8px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* --- 新增/修改样式 --- */
+        /* 拖拽区域样式 */
+        #drop-zone {
+            border: 2px dashed #d1d5db; /* 灰色虚线边框 */
+            border-radius: 0.5rem; /* 圆角 */
+            padding: 2rem 1rem; /* 内边距 */
+            text-align: center;
+            cursor: pointer;
+            transition: background-color 0.2s ease-in-out, border-color 0.2s ease-in-out;
+        }
+        /* 拖拽悬停时的样式 */
+        #drop-zone.drag-over {
+            background-color: #eff6ff; /* 浅蓝色背景 */
+            border-color: #3b82f6; /* 蓝色边框 */
+        }
+        /* 隐藏原生文件输入框 */
+        #knowledge-file-input {
+            display: none;
+        }
+        /* 文件名显示 */
+        #file-name-display {
+            margin-top: 0.75rem; /* mt-3 */
+            font-style: italic;
+            color: #6b7280; /* text-gray-500 */
+            font-size: 0.875rem; /* text-sm */
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        /* 拖拽区域内的文字提示 */
+        .drop-zone-text {
+            color: #6b7280; /* text-gray-500 */
+            font-size: 0.875rem; /* text-sm */
+        }
+        .drop-zone-text strong {
+             color: #3b82f6; /* 蓝色强调 */
+             font-weight: 500;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="config-panel">
+        <div>
+            <h2 class="text-xl font-semibold text-gray-800 mb-4">配置您的助手</h2>
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">知识库文件 (.txt)</label>
+                    <div id="drop-zone">
+                        <input type="file" id="knowledge-file-input" name="knowledgeFile" accept=".txt">
+                        <label for="knowledge-file-input" class="cursor-pointer">
+                            <p class="drop-zone-text">将文件拖拽到此处，或 <strong>点击选择</strong></p>
+                        </label>
+                         <div id="file-name-display">未选择文件</div>
+                    </div>
+                </div>
+                <div>
+                    <label for="llm-api-key" class="block text-sm font-medium text-gray-700 mb-1">LLM API 密钥</label>
+                    <input type="text" id="llm-api-key" name="llm-api-key" placeholder="输入用于生成回答的API密钥 (sk-...)"
+                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
+                </div>
+                <button id="upload-and-load-button"
+                        class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-md shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed">
+                    上传并加载知识库
+                    <div id="load-kb-loader" class="loader" style="display: none;"></div>
+                </button>
+                <button id="clear-history-button"
+                        class="w-full bg-red-500 hover:bg-red-600 text-white font-semibold py-2 px-4 rounded-md shadow-md focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-opacity-50 flex items-center justify-center mt-2">
+                    清除聊天记录
+                </button>
+            </div>
+        </div>
+        <div id="status-area" class="mt-6 p-3 bg-gray-50 rounded-md border border-gray-200 text-sm text-gray-600">
+            状态：等待配置...
+        </div>
+        <div class="mt-auto pt-4 border-t border-gray-200">
+            <p class="text-xs text-gray-500 text-center">
+                RAG 助手 v1.4 (拖拽上传)
+            </p>
+        </div>
+    </div>
+
+    <div class="chat-panel">
+        <div id="chat-output" class="flex-1 p-4 md:p-6 overflow-y-auto">
+            </div>
+        <div class="bg-white p-4 border-t border-gray-200 shadow-inner">
+            <div class="flex items-center space-x-3">
+                <textarea id="user-question" rows="1" placeholder="在此输入您的问题..."
+                          class="flex-1 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm resize-none disabled:bg-gray-100" disabled></textarea>
+                <button id="send-button"
+                        class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-md shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+                    发送
+                    <div id="send-loader" class="loader" style="display: none;"></div>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="rag-panel">
+        <h3 class="text-lg font-semibold text-gray-700 mb-3 border-b pb-2">检索到的相关内容</h3>
+        <div id="rag-output" class="flex-1 text-sm text-gray-800">
+            <p class="text-gray-500 italic">当您提问后，这里会显示用于生成回答的相关知识库段落。</p>
+            </div>
+        <button id="clear-rag-button"
+                class="w-full bg-gray-500 hover:bg-gray-600 text-white font-semibold py-1 px-3 rounded-md shadow-md focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-opacity-50 text-xs mt-3">
+            清除检索内容
+        </button>
+    </div>
+
+    <script>
+        // 获取DOM元素
+        const chatOutput = document.getElementById('chat-output');
+        const userQuestionInput = document.getElementById('user-question');
+        const sendButton = document.getElementById('send-button');
+        const uploadAndLoadButton = document.getElementById('upload-and-load-button');
+        const knowledgeFileInput = document.getElementById('knowledge-file-input'); // 隐藏的文件输入框
+        const dropZone = document.getElementById('drop-zone'); // 拖拽区域
+        const fileNameDisplay = document.getElementById('file-name-display');
+        const llmApiKeyInput = document.getElementById('llm-api-key');
+        const loadKbLoader = document.getElementById('load-kb-loader');
+        const sendLoader = document.getElementById('send-loader');
+        const statusArea = document.getElementById('status-area');
+        const ragOutput = document.getElementById('rag-output');
+        const clearHistoryButton = document.getElementById('clear-history-button');
+        const clearRagButton = document.getElementById('clear-rag-button');
+
+        // 头像和后端URL (保持不变)
+        const userAvatarPlaceholder = "https://placehold.co/40x40/3B82F6/FFFFFF?text=U";
+        const aiAvatarPlaceholder = "https://placehold.co/40x40/7E3AF2/FFFFFF?text=AI";
+        const fallbackAvatar = "https://placehold.co/40x40/cccccc/000000?text=X";
+        const BACKEND_URL = 'http://localhost:5000';
+
+        let isKbLoaded = false;
+        let chatHistory = [];
+        let currentKbFilename = null;
+        let selectedFile = null; // 用于存储通过点击或拖拽选中的文件
+
+        // --- 初始化 ---
+        window.onload = () => {
+            loadChatHistory();
+            setupDragAndDrop(); // 设置拖拽事件监听
+        };
+
+        // --- 事件监听器 ---
+
+        // 【新增】设置拖拽区域的事件监听
+        function setupDragAndDrop() {
+            // 阻止浏览器默认的拖拽行为
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, preventDefaults, false);
+                document.body.addEventListener(eventName, preventDefaults, false); // 防止拖到页面其他地方
+            });
+
+            // 添加高亮效果
+            ['dragenter', 'dragover'].forEach(eventName => {
+                dropZone.addEventListener(eventName, highlight, false);
+            });
+
+            // 移除高亮效果
+            ['dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, unhighlight, false);
+            });
+
+            // 处理文件拖放
+            dropZone.addEventListener('drop', handleDrop, false);
+        }
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        function highlight(e) {
+            dropZone.classList.add('drag-over'); // 添加高亮样式
+        }
+
+        function unhighlight(e) {
+            dropZone.classList.remove('drag-over'); // 移除高亮样式
+        }
+
+        function handleDrop(e) {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+
+            handleFiles(files); // 处理拖放的文件
+        }
+
+        // 文件选择输入框变化事件 (处理点击选择文件)
+        knowledgeFileInput.addEventListener('change', (event) => {
+             handleFiles(event.target.files); // 处理选中的文件
+        });
+
+        // 【新增】统一处理文件选择/拖放的函数
+        function handleFiles(files) {
+            if (files.length === 0) {
+                updateStatus("未选择文件。", false);
+                fileNameDisplay.textContent = '未选择文件';
+                selectedFile = null;
+                return;
+            }
+            if (files.length > 1) {
+                updateStatus("错误：一次只能上传一个文件。", true);
+                addMessageToChat("错误：一次只能上传一个文件。", "ai", true, false, true);
+                fileNameDisplay.textContent = '请选择单个文件';
+                selectedFile = null;
+                knowledgeFileInput.value = ''; // 清空文件输入框
+                return;
+            }
+
+            const file = files[0];
+
+            // 验证文件类型
+            if (!file.name.toLowerCase().endsWith('.txt')) {
+                updateStatus("错误：请选择 .txt 格式的文件。", true);
+                addMessageToChat("错误：请选择 .txt 格式的文件。", "ai", true, false, true);
+                fileNameDisplay.textContent = '文件类型错误';
+                selectedFile = null;
+                knowledgeFileInput.value = ''; // 清空文件输入框
+                return;
+            }
+
+            // 文件有效，更新状态和显示
+            selectedFile = file; // 保存选中的文件
+            fileNameDisplay.textContent = file.name;
+            updateStatus(`已选择文件: ${file.name}`, false);
+            // 将文件对象赋值给隐藏的input（虽然FormData可以直接用file对象，但保持一致性）
+            // 注意：直接修改input.files是受限的，但FormData可以直接使用File对象
+            // knowledgeFileInput.files = files; // 这行通常无效且不需要
+        }
+
+
+        // 上传并加载知识库按钮点击事件
+        uploadAndLoadButton.addEventListener('click', async () => {
+            // 现在检查 selectedFile 变量而不是 input.files
+            if (!selectedFile) {
+                updateStatus("错误：请先选择或拖拽一个知识库文件 (.txt)。", true);
+                addMessageToChat("错误：请先选择或拖拽一个知识库文件 (.txt)。", "ai", true, false, true);
+                return;
+            }
+
+            uploadAndLoadButton.disabled = true;
+            loadKbLoader.style.display = 'inline-block';
+            updateStatus("正在上传文件...");
+            addMessageToChat(`正在上传文件: ${selectedFile.name}...`, "ai", false, false, true);
+
+            // 步骤 1: 上传文件
+            const formData = new FormData();
+            formData.append('knowledgeFile', selectedFile); // 使用存储的 File 对象
+
+            let uploadedFilename = null;
+            try {
+                const uploadResponse = await fetch(`${BACKEND_URL}/upload_kb`, {
+                    method: 'POST',
+                    body: formData,
+                });
+                const uploadResult = await uploadResponse.json();
+
+                if (uploadResponse.ok && uploadResult.status === "success") {
+                    uploadedFilename = uploadResult.filename;
+                    updateStatus(`文件 '${uploadedFilename}' 上传成功，正在加载...`);
+                    addMessageToChat(`文件 '${uploadedFilename}' 上传成功，正在加载...`, "ai", false, false, true);
+                } else {
+                    const errorMsg = uploadResult.message || `文件上传失败 (HTTP ${uploadResponse.status})。`;
+                    updateStatus(`错误: ${errorMsg}`, true);
+                    addMessageToChat(`错误: ${errorMsg}`, "ai", true, false, true);
+                    uploadAndLoadButton.disabled = false;
+                    loadKbLoader.style.display = 'none';
+                    return;
+                }
+            } catch (error) {
+                console.error("上传文件时发生错误:", error);
+                const networkErrorMsg = "上传文件时连接后端失败。请确保后端服务正在运行。";
+                updateStatus(`错误: ${networkErrorMsg}`, true);
+                addMessageToChat(`错误: ${networkErrorMsg}`, "ai", true, false, true);
+                uploadAndLoadButton.disabled = false;
+                loadKbLoader.style.display = 'none';
+                return;
+            }
+
+            // 步骤 2: 请求加载已上传的文件
+            if (uploadedFilename) {
+                try {
+                    const loadResponse = await fetch(`${BACKEND_URL}/load_knowledge`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ uploaded_filename: uploadedFilename }),
+                    });
+                    const loadResult = await loadResponse.json();
+
+                    if (loadResponse.ok && loadResult.status === "success") {
+                        updateStatus("知识库加载成功！");
+                        addMessageToChat(loadResult.message || `知识库 '${uploadedFilename}' 加载成功！现在您可以提问了。`, "ai", false, false, true);
+                        isKbLoaded = true;
+                        currentKbFilename = uploadedFilename;
+                        userQuestionInput.disabled = false;
+                        sendButton.disabled = false;
+                    } else {
+                        const errorMsg = loadResult.message || `知识库加载失败 (HTTP ${loadResponse.status})。`;
+                        updateStatus(`错误: ${errorMsg}`, true);
+                        addMessageToChat(`错误: ${errorMsg}`, "ai", true, false, true);
+                        isKbLoaded = false;
+                        userQuestionInput.disabled = true;
+                        sendButton.disabled = true;
+                    }
+                } catch (error) {
+                    console.error("加载知识库时发生错误:", error);
+                    const networkErrorMsg = "加载知识库时连接后端失败。";
+                    updateStatus(`错误: ${networkErrorMsg}`, true);
+                    addMessageToChat(`错误: ${networkErrorMsg}`, "ai", true, false, true);
+                    isKbLoaded = false;
+                    userQuestionInput.disabled = true;
+                    sendButton.disabled = true;
+                } finally {
+                    uploadAndLoadButton.disabled = false;
+                    loadKbLoader.style.display = 'none';
+                }
+            } else {
+                uploadAndLoadButton.disabled = false;
+                loadKbLoader.style.display = 'none';
+            }
+        });
+
+        // 发送按钮 (逻辑不变)
+        sendButton.addEventListener('click', sendMessage);
+        userQuestionInput.addEventListener('keypress', (event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                sendMessage();
+            }
+        });
+
+        // 清除历史记录按钮 (逻辑不变)
+        clearHistoryButton.addEventListener('click', () => {
+             if (confirm('确定要清除所有聊天记录吗？此操作无法撤销。')) {
+                chatHistory = [];
+                saveChatHistory();
+                chatOutput.innerHTML = '';
+                addMessageToChat("聊天记录已清除。", "ai", false, false, true);
+                updateStatus(isKbLoaded ? `知识库 '${currentKbFilename || '未知'}' 已加载` : "等待配置...");
+                clearRagOutput();
+            }
+        });
+
+        // 清除RAG内容按钮 (逻辑不变)
+        clearRagButton.addEventListener('click', clearRagOutput);
+
+        // --- 核心功能函数 ---
+        // sendMessage, addMessageToChat, updateStatus, loadChatHistory, renderMessage,
+        // saveChatHistory, displayRetrievedContent, clearRagOutput
+        // 这些函数与上一个版本保持一致
+        // ... (粘贴上一个回复中这些函数的完整代码) ...
+         // --- 确保上一个回复中的函数定义在这里 ---
+        async function sendMessage() {
+            const question = userQuestionInput.value.trim();
+            const llmApiKey = llmApiKeyInput.value.trim();
+            if (question === "") return;
+            if (!isKbLoaded) { addMessageToChat("请先上传并加载知识库后再提问。", "ai", true, false, true); return; }
+            if (!llmApiKey) { addMessageToChat("错误：请输入您的 LLM API 密钥才能生成回答。", "ai", true); updateStatus("错误：缺少 LLM API 密钥。", true); return; }
+            addMessageToChat(question, "user");
+            userQuestionInput.value = ""; userQuestionInput.style.height = 'auto';
+            sendButton.disabled = true; sendLoader.style.display = 'inline-block'; updateStatus("正在思考...");
+            let thinkingMessageDiv = addMessageToChat("思考中...", "ai", false, true);
+            clearRagOutput();
+            try {
+                const response = await fetch(`${BACKEND_URL}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: question, llm_api_key: llmApiKey }), });
+                if (thinkingMessageDiv) thinkingMessageDiv.remove();
+                const result = await response.json();
+                if (response.ok) {
+                    addMessageToChat(result.answer || "未能获取回答。", "ai"); updateStatus(`知识库 '${currentKbFilename || '未知'}' 已加载`);
+                    if (result.retrieved_docs && Array.isArray(result.retrieved_docs)) { displayRetrievedContent(result.retrieved_docs); }
+                    else { ragOutput.innerHTML = '<p class="text-gray-500 italic">本次回答未返回或未找到特定的知识库检索内容。</p>'; console.warn("Backend response did not contain a valid 'retrieved_docs' array:", result); }
+                } else {
+                    const errorMessage = result.answer || `请求回答失败 (HTTP ${response.status})。`;
+                    addMessageToChat(`错误: ${errorMessage}`, "ai", true); updateStatus(`错误: ${errorMessage}`, true);
+                    ragOutput.innerHTML = '<p class="text-gray-500 italic">处理请求时发生错误，无检索内容。</p>';
+                }
+            } catch (error) {
+                console.error("发送消息时发生错误:", error); if (thinkingMessageDiv) thinkingMessageDiv.remove();
+                const networkErrorMsg = "与后端服务通信失败。请检查服务是否运行。";
+                addMessageToChat(`错误: ${networkErrorMsg}`, "ai", true); updateStatus(`错误: ${networkErrorMsg}`, true);
+                ragOutput.innerHTML = '<p class="text-gray-500 italic">无法连接后端，无检索内容。</p>';
+            } finally {
+                sendButton.disabled = false; sendLoader.style.display = 'none';
+                if (isKbLoaded) userQuestionInput.disabled = false;
+            }
+        }
+        function addMessageToChat(message, sender, isError = false, isThinking = false, isSystem = false) {
+            const messageWrapper = document.createElement('div'); messageWrapper.classList.add('message-wrapper', sender);
+            const avatarImg = document.createElement('img'); avatarImg.classList.add('avatar', 'mt-1'); avatarImg.onerror = function() { this.src = fallbackAvatar; };
+            const bubbleDiv = document.createElement('div'); bubbleDiv.classList.add('chat-bubble'); bubbleDiv.textContent = message;
+            if (sender === "user") {
+                avatarImg.src = userAvatarPlaceholder; avatarImg.alt = "用户头像"; bubbleDiv.classList.add('chat-bubble-user', 'self-end');
+                messageWrapper.appendChild(bubbleDiv); messageWrapper.appendChild(avatarImg);
+            } else {
+                avatarImg.src = aiAvatarPlaceholder; avatarImg.alt = "AI头像"; bubbleDiv.classList.add('chat-bubble-ai', 'self-start');
+                if (isError) { bubbleDiv.style.borderColor = "#f87171"; bubbleDiv.style.color = "#ef4444"; }
+                if (isThinking) { bubbleDiv.style.fontStyle = "italic"; bubbleDiv.style.color = "#6b7280"; }
+                 if (isSystem) { bubbleDiv.style.fontStyle = "italic"; bubbleDiv.style.color = "#6b7280"; bubbleDiv.style.backgroundColor = "#f9fafb"; bubbleDiv.style.border = "1px dashed #d1d5db"; }
+                messageWrapper.appendChild(avatarImg); messageWrapper.appendChild(bubbleDiv);
+            }
+            chatOutput.appendChild(messageWrapper);
+            if (!isThinking) { chatOutput.scrollTop = chatOutput.scrollHeight; }
+            if (!isThinking && !isSystem) { chatHistory.push({ sender, message, isError }); saveChatHistory(); }
+            return messageWrapper;
+        }
+        function updateStatus(message, isError = false) {
+            statusArea.textContent = `状态：${message}`; statusArea.className = 'mt-6 p-3 rounded-md border text-sm';
+            if (isError) { statusArea.classList.add('bg-red-50', 'border-red-200', 'text-red-700'); }
+            else { statusArea.classList.add('bg-gray-50', 'border-gray-200', 'text-gray-600'); }
+        }
+        function loadChatHistory() {
+            const savedHistory = localStorage.getItem('ragChatHistory');
+            if (savedHistory) {
+                try {
+                    chatHistory = JSON.parse(savedHistory); chatOutput.innerHTML = '';
+                    chatHistory.forEach(msg => { renderMessage(msg.message, msg.sender, msg.isError); });
+                    if (chatHistory.length > 0) { addMessageToChat("历史聊天记录已加载。", "ai", false, false, true); }
+                    else { addInitialWelcomeMessage(); }
+                } catch (e) { console.error("解析聊天记录失败:", e); localStorage.removeItem('ragChatHistory'); chatHistory = []; addInitialWelcomeMessage(); }
+            } else { addInitialWelcomeMessage(); }
+             chatOutput.scrollTop = chatOutput.scrollHeight;
+        }
+        function renderMessage(message, sender, isError = false) {
+             const messageWrapper = document.createElement('div'); messageWrapper.classList.add('message-wrapper', sender);
+            const avatarImg = document.createElement('img'); avatarImg.classList.add('avatar', 'mt-1'); avatarImg.onerror = function() { this.src = fallbackAvatar; };
+            const bubbleDiv = document.createElement('div'); bubbleDiv.classList.add('chat-bubble'); bubbleDiv.textContent = message;
+            if (sender === "user") {
+                avatarImg.src = userAvatarPlaceholder; avatarImg.alt = "用户头像"; bubbleDiv.classList.add('chat-bubble-user', 'self-end');
+                messageWrapper.appendChild(bubbleDiv); messageWrapper.appendChild(avatarImg);
+            } else {
+                avatarImg.src = aiAvatarPlaceholder; avatarImg.alt = "AI头像"; bubbleDiv.classList.add('chat-bubble-ai', 'self-start');
+                if (isError) { bubbleDiv.style.borderColor = "#f87171"; bubbleDiv.style.color = "#ef4444"; }
+                messageWrapper.appendChild(avatarImg); messageWrapper.appendChild(bubbleDiv);
+            }
+            chatOutput.appendChild(messageWrapper);
+        }
+        function addInitialWelcomeMessage() {
+             if (chatOutput.children.length === 0) { renderMessage("您好！请在左侧上传知识库文件并输入API密钥，然后点击“上传并加载知识库”开始使用。", "ai"); }
+        }
+        function saveChatHistory() {
+            try {
+                const maxHistoryLength = 50; if (chatHistory.length > maxHistoryLength) { chatHistory = chatHistory.slice(chatHistory.length - maxHistoryLength); }
+                localStorage.setItem('ragChatHistory', JSON.stringify(chatHistory));
+            } catch (e) { console.error("保存聊天记录失败:", e); updateStatus("错误：无法保存聊天记录，本地存储可能已满或无权限。", true); }
+        }
+        function displayRetrievedContent(docs) {
+            ragOutput.innerHTML = ''; if (!docs || docs.length === 0) { ragOutput.innerHTML = '<p class="text-gray-500 italic">未检索到相关内容。</p>'; return; }
+            docs.forEach((doc, index) => {
+                const itemDiv = document.createElement('div'); itemDiv.classList.add('rag-item');
+                const paragraphP = document.createElement('p'); paragraphP.textContent = `[${index + 1}] ${doc.paragraph || '段落内容缺失'}`; itemDiv.appendChild(paragraphP);
+                if (doc.score !== undefined) { const scoreP = document.createElement('p'); scoreP.classList.add('rag-score'); scoreP.textContent = `相关度分数: ${doc.score.toFixed(4)}`; itemDiv.appendChild(scoreP); }
+                ragOutput.appendChild(itemDiv);
+            });
+        }
+        function clearRagOutput() { ragOutput.innerHTML = '<p class="text-gray-500 italic">等待新的检索结果...</p>'; }
+        userQuestionInput.addEventListener('input', () => { userQuestionInput.style.height = 'auto'; const maxHeight = 150; const scrollHeight = userQuestionInput.scrollHeight; userQuestionInput.style.height = Math.min(scrollHeight, maxHeight) + 'px'; });
+        // ----------------------------------------
+
+    </script>
+</body>
+</html>

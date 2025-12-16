@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.git/
+.gitignore
+.vscode/
+*.DS_Store
+# uploaded_kbs/* # 通常运行时才会有内容，不需要构建到镜像里
+# 如果模型文件非常大，并且您打算在运行时从外部存储下载，
+# 可以在这里忽略 models/ 文件夹中的特定大文件，
+# 但对于当前方案，我们将模型打包进镜像。
+# 例如：
+# models/*.pth
+# models/bert-base-chinese/*.bin
